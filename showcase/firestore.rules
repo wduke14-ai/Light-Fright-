@@ -1,0 +1,117 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    
+    // Default Deny All Catch-All
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Health check endpoint for connection testing
+    match /test/connection {
+      allow read: if true;
+    }
+
+    function isValidRoomId(id) {
+      return id is string && id.size() <= 32 && id.matches('^LF-[a-zA-Z0-9_-]+$');
+    }
+
+    function isValidRoom(data, roomId) {
+      return data.keys().hasAll(['roomId', 'currentLevel', 'gameState', 'players', 'mazeData'])
+        && data.roomId is string
+        && data.roomId == roomId
+        && data.roomId.matches('^LF-[a-zA-Z0-9_-]+$')
+        && data.currentLevel is number
+        && data.currentLevel >= 1
+        && data.currentLevel <= 10
+        && (data.gameState == 'LOBBY' || data.gameState == 'STARTING' || data.gameState == 'PLAYING' || data.gameState == 'LEVEL_CLEAR' || data.gameState == 'GAME_OVER' || data.gameState == 'CHALLENGE_OVER' || data.gameState == 'CLOSED')
+        && data.players is map
+        && data.players.size() <= 8
+        && data.mazeData is map;
+    }
+
+    function isValidLeaderboardEntry(data) {
+      return data.keys().hasAll(['playerName', 'score', 'chamberReached', 'mode', 'timestamp'])
+        && data.keys().hasOnly(['playerName', 'score', 'chamberReached', 'chambersCleared', 'mode', 'timestamp'])
+        && data.playerName is string
+        && data.playerName.size() >= 1
+        && data.playerName.size() <= 32
+        && data.score is number
+        && data.score >= 0
+        && data.score <= 250000
+        && data.chamberReached is number
+        && data.chamberReached >= 1
+        && data.chamberReached <= 10
+        && (data.mode == 'SOLO' || data.mode == 'COOP')
+        && data.timestamp is number
+        && data.timestamp > 0;
+    }
+
+    function isValidSave(data, userId) {
+      return data.keys().hasAll(['playerId', 'playerName', 'chamberLevel', 'score', 'battery', 'timestamp'])
+        && data.keys().hasOnly([
+          'id',
+          'playerId',
+          'playerName',
+          'chamberLevel',
+          'highestUnlockedLevel',
+          'score',
+          'battery',
+          'lives',
+          'teamLives',
+          'hasLocalP2',
+          'timestamp',
+          'savedAt'
+        ])
+        && data.playerId is string
+        && data.playerId == userId
+        && data.playerName is string
+        && data.playerName.size() >= 1
+        && data.playerName.size() <= 32
+        && data.chamberLevel is number
+        && data.chamberLevel >= 1
+        && data.chamberLevel <= 10
+        && data.score is number
+        && data.score >= 0
+        && data.score <= 250000
+        && data.battery is number
+        && data.battery >= 0
+        && data.battery <= 100
+        && data.timestamp is number
+        && data.timestamp > 0
+        && (!('id' in data) || (data.id is string && data.id.size() >= 1 && data.id.size() <= 128))
+        && (!('savedAt' in data) || (data.savedAt is string && data.savedAt.size() >= 1 && data.savedAt.size() <= 64))
+        && (!('highestUnlockedLevel' in data) || (data.highestUnlockedLevel is number && data.highestUnlockedLevel >= 1 && data.highestUnlockedLevel <= 10))
+        && (!('lives' in data) || (data.lives is number && data.lives >= 0 && data.lives <= 10))
+        && (!('teamLives' in data) || (data.teamLives is number && data.teamLives >= 0 && data.teamLives <= 10))
+        && (!('hasLocalP2' in data) || data.hasLocalP2 is bool);
+    }
+
+    // Real-Time Lobbies & Multiplayer Rooms
+    match /rooms/{roomId} {
+      allow get: if isValidRoomId(roomId);
+      allow list: if true;
+      allow create: if isValidRoomId(roomId) && isValidRoom(request.resource.data, roomId);
+      allow update: if isValidRoomId(roomId) && isValidRoom(request.resource.data, roomId);
+      allow delete: if isValidRoomId(roomId);
+    }
+
+    // Global High-Score Hall of Fame (Zero-Trust Immutable Audit Trail)
+    match /leaderboard/{entryId} {
+      allow read: if true;
+      allow create: if isValidLeaderboardEntry(request.resource.data) && entryId.matches('^lb-[0-9]+-[a-z0-9]+$');
+      // Immutability: Prevent fraudulent score overrides or record wipe
+      allow update: if false;
+      allow delete: if false;
+    }
+
+    // Authenticated Expedition Cloud Saves (Strict Tenant Isolation)
+    match /saves/{userId} {
+      allow read: if request.auth != null && request.auth.uid == userId;
+      allow create: if request.auth != null && request.auth.uid == userId && isValidSave(request.resource.data, userId);
+      allow update: if request.auth != null && request.auth.uid == userId && isValidSave(request.resource.data, userId);
+      allow delete: if request.auth != null && request.auth.uid == userId;
+    }
+  }
+}
